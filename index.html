@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Andarilhos"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#0b1020">
 <style>
+  body.warming canvas#c,body.warming #flash{visibility:hidden}
   #hpw{position:absolute;left:50%;top:10px;transform:translateX(-50%);width:min(340px,46vw);height:22px;background:#000a;border:2px solid #a97d38;border-radius:12px;overflow:hidden}
   #hpb{height:100%;width:100%;background:#4cc65a;transition:width .15s,background .3s}
   #hpt{position:absolute;inset:0;text-align:center;font:bold 13px/22px Georgia,serif;color:#fff;text-shadow:0 1px 3px #000}
@@ -142,8 +143,8 @@
     <div id="mpBox"><h2>🌐 Online (até 5 jogadores)</h2>
       <div class="mprow"><input id="mpName" type="text" maxlength="14" placeholder="Seu nome"><button id="mpCreate">Criar sala</button><input id="mpCode" type="text" maxlength="6" placeholder="Código" autocapitalize="characters"><button id="mpJoin">Entrar</button><button id="mpShare">Copiar link</button><button id="mpLeave">Sair da sala</button></div>
       <div id="mpStatus"></div>
-      <label style="display:block;margin-top:8px;font-size:13px"><input id="mpHide" type="checkbox"> Ocultar os ataques dos outros jogadores (o dano deles continua valendo)</label>
-      <div style="font-size:12px;opacity:.8;margin-top:6px">Cada um joga no próprio mundo (destruição não é compartilhada). Vida: 250. Bonecos de treino ficam perto do início.</div></div>
+      <label style="display:block;margin-top:8px;font-size:13px"><input id="mpHide" type="checkbox"> Ocultar os ataques dos outros jogadores (o dano continua valendo; quem criou a sala sempre vê, para manter o mundo igual)</label>
+      <div style="font-size:12px;opacity:.8;margin-top:6px">A destruição é compartilhada: quem criou a sala é a referência do mundo. Vida: 250. Bonecos de treino (só seus) ficam perto do início.</div></div>
     <div class="cols">
       <div>
         <h2>Controles</h2>
@@ -764,7 +765,13 @@ function makeBolt(from,to,color,width,jitter,segs,dur){
 
 /* ---------------- sistema de efeitos (anims) ---------------- */
 const anims=[];
-function addAnim(update,end){anims.push({update,end});}
+var PUP={c:null,rp:null};
+function withCtx(c,fn){
+  const sv=[P.x,P.y,P.z,P.face,P.vx,P.vy,P.vz,yaw,pitch,camDist,castAnim,faceTimer,flashAmt],pc=PUP.c,prp=PUP.rp;
+  P.x=c.x;P.y=c.y;P.z=c.z;P.face=c.f;P.vx=P.vy=P.vz=0;yaw=c.yaw;pitch=c.pitch;camDist=c.cd;PUP.c=c;PUP.rp=prp||{x:sv[0],y:sv[1],z:sv[2]};
+  try{return fn();}finally{P.x=sv[0];P.y=sv[1];P.z=sv[2];P.face=sv[3];P.vx=sv[4];P.vy=sv[5];P.vz=sv[6];yaw=sv[7];pitch=sv[8];camDist=sv[9];castAnim=sv[10];faceTimer=sv[11];flashAmt=sv[12];PUP.c=pc;PUP.rp=prp;}
+}
+function addAnim(update,end){const c=PUP.c;anims.push({update:c?(dt)=>withCtx(c,()=>update(dt)):update,end});}
 function stepAnims(dt){
   for(let i=anims.length-1;i>=0;i--){
     const a=anims[i];
@@ -989,7 +996,7 @@ function push(i,dx,dy,dz,mag){
   return true;
 }
 let shake=0;
-function addShake(p,amount){const d=Math.hypot(p.x-P.x,p.y-P.y,p.z-P.z);shake=Math.max(shake,amount/(1+d*0.07));}
+function addShake(p,amount){const R0=PUP.rp||P,d=Math.hypot(p.x-R0.x,p.y-R0.y,p.z-R0.z);shake=Math.max(shake,amount/(1+d*0.07));}
 function explode(p,radius,strength){
   damageTrees(p,radius,strength);
   for(let i=0;i<nHigh;i++){
@@ -1157,7 +1164,7 @@ function acqMat(color,opacity){
   m.color.set(color); m.opacity=opacity; m.depthTest=true; m.side=THREE.FrontSide; m.blending=THREE.AdditiveBlending; return m;
 }
 function relMat(m){matPool.push(m);}
-function getStaffTip(out){return staffTip.getWorldPosition(out);}
+function getStaffTip(out){if(PUP.c&&PUP.c.tipObj){PUP.c.tipObj.getWorldPosition(out);return out;}return staffTip.getWorldPosition(out);}
 
 /* ---------------- input / câmera ---------------- */
 let yaw=0,pitch=0.12,camDist=6.5,playing=false,locked=false,wasLocked=false,lockFailed=false,lockPending=false,mouseHeld=false,sprintOn=false;
@@ -1227,6 +1234,7 @@ document.addEventListener('pointerlockchange',()=>{
 document.addEventListener('pointerlockerror',()=>{lockFailed=true;lockPending=false;updateLockHint();});
 function setPlaying(v){
   if(v===playing) return;
+  if(v&&WARM.on)warmEnd();
   playing=v;
   document.body.classList.toggle('playing',v);
   $('menu').style.display=v?'none':'flex';
@@ -3268,7 +3276,9 @@ function updateCamera(dt){
 }
 
 /* ---------------- reset ---------------- */
-function resetWorld(){
+function resetWorld(){if(MP.on){if(MP.host){resetWorldLocal();net({t:'rs'});}else net({t:'rs'});}else resetWorldLocal();}
+function resetWorldLocal(){
+  BS.ok=false;
   for(const a of anims) if(a.end) a.end(); anims.length=0;
   while(planted.length) removePlanted(0);
   for(const t of trees){restoreTree(t,true);t.pieces.length=0;} TREEOF.fill(0);
@@ -3369,7 +3379,7 @@ addEventListener('resize',applyGraphics);
      Quem é atingido calcula o próprio dano; os outros veem a barra de vida pela posição/estado enviado.
    - Rede: WebRTC (PeerJS). O anfitrião retransmite as mensagens aos outros.
    ===================================================================== */
-const MAXHP=250,MAXP=5,PREFIX='andarilhos-arcanos-';
+const MAXHP=250,MAXP=5,PREFIX='andarilhos-arcanos-',MP_VER=26;
 const ELC={fire:[0xff7a2a,C.fire],water:[0x58b0ff,C.water],wind:[0xdffff4,C.wind],earth:[0xa08a64,C.stone],thunder:[0x6aa0ff,C.spark],light:[0xffd870,C.gold],dark:[0x7a35c8,C.dark],gravity:[0x8a7cff,C.violet],gilgamesh:[0xffc94a,C.gold],time:[0x7fe6ff,C.timeC]};
 const PILLAR_PW=new Set(['thunder','light','gilgamesh']);
 // tipos: b=projétil (sp velocidade, sg raio de explosão, hr raio extra de acerto, gr gravidade, dl atraso)
@@ -3434,9 +3444,9 @@ function tgtsFor(owner){
   return a;
 }
 function segDist(q,a,d,L){const vx=q.x-a.x,vy=q.y-a.y,vz=q.z-a.z;const t=Math.max(0,Math.min(L,vx*d.x+vy*d.y+vz*d.z));return Math.hypot(vx-d.x*t,vy-d.y*t,vz-d.z*t);}
-function volume(e){
+function volume(e,forceFx){
   const key=e.cl?null:SLOTS[e.pw].key,pr=e.cl?['b',e.dmg||9,{sp:45,sg:2}]:HB[key][e.i];if(!pr)return;
-  const [k,dmg,o]=pr,A=V3(...e.A),D=V3(...e.D).normalize(),T=V3(...e.T),mine=e.o===MP.id,fx=!mine&&!MP.hideFx;
+  const [k,dmg,o]=pr,A=V3(...e.A),D=V3(...e.D).normalize(),T=V3(...e.T),mine=e.o===MP.id,fx=!!forceFx;
   const col=e.cl?e.col:ELC[key][0],pcol=e.cl?C.white:ELC[key][1],dl=o.dl||0;
   const range=e.cl?90:((SKILLS[key][e.i]||{}).range||90);
   let t=0;
@@ -3480,6 +3490,7 @@ function volume(e){
   }
 }
 
+const myCtx=()=>({x:+P.x.toFixed(2),y:+P.y.toFixed(2),z:+P.z.toFixed(2),f:+P.face.toFixed(3),yaw:+yaw.toFixed(3),pitch:+pitch.toFixed(3),cd:+camDist.toFixed(2)});
 /* ---------- eu: vida, dano, morte ---------- */
 MP.hurtMe=(d,from)=>{
   if(MP.dead)return;d=Math.max(1,Math.round(d));MP.hp=Math.max(0,MP.hp-d);MP.lastHitT=performance.now();
@@ -3500,11 +3511,11 @@ function onKill(a,v){if(a&&a!==v)MP.kills.set(a,(MP.kills.get(a)||0)+1);feed(a&&
 /* ---------- disparo de habilidades (local → volume + rede) ---------- */
 function mpEmit(pw,i){
   const tip=tipPos(),{dir}=aimDirFrom(tip),T=tgtPoint(),e={pw,i,A:r3(tip),D:r3(dir),T:r3(T),o:MP.id};
-  volume(e);if(MP.on)net({t:'cs',id:MP.id,e:{pw,i,A:e.A,D:e.D,T:e.T}});
+  volume(e);if(MP.on)net({t:'cs',id:MP.id,e:{pw,i,A:e.A,D:e.D,T:e.T,c:myCtx()}});
 }
 function mpEmitClassic(key,tip,dir,aim){
   const dmg=key.indexOf('+')>=0?11:9,e={cl:key,col:SPELLS[key].col,dmg,A:r3(tip),D:r3(dir),T:r3(aim.point),o:MP.id};
-  volume(e);if(MP.on)net({t:'cs',id:MP.id,e:{cl:key,col:e.col,dmg,A:e.A,D:e.D,T:e.T}});
+  volume(e);if(MP.on)net({t:'cs',id:MP.id,e:{cl:key,col:e.col,dmg,A:e.A,D:e.D,T:e.T,c:myCtx()}});
 }
 
 /* ---------- avatares dos outros jogadores ---------- */
@@ -3518,7 +3529,7 @@ function makeAvatar(info){
   const hg=pairs.get(hatG);if(hg)hg.visible=!!L.hat;
   const g=new THREE.Group();g.add(c);c.position.set(0,0,0);c.rotation.set(0,0,0);scene.add(g);
   const lb=mkLabel();lb.spr.position.set(0,2.7,0);g.add(lb.spr);
-  const av={g,c,lb,mm,legL:pairs.get(legL),legR:pairs.get(legR),armL:pairs.get(armL),armR:null,staff:pairs.get(staffPivot),head:pairs.get(headG),cape:pairs.get(capeG),orbit:pairs.get(orbitG),shell:pairs.get(orbShell),walk:0,castA:0,orbMat:mm.get(staffOrbMat),shellMat:mm.get(orbShellMat)};
+  const av={g,c,lb,mm,legL:pairs.get(legL),legR:pairs.get(legR),armL:pairs.get(armL),armR:null,staff:pairs.get(staffPivot),head:pairs.get(headG),cape:pairs.get(capeG),orbit:pairs.get(orbitG),shell:pairs.get(orbShell),tipObj:pairs.get(staffTip),walk:0,castA:0,orbMat:mm.get(staffOrbMat),shellMat:mm.get(orbShellMat)};
   return av;
 }
 function addPlayer(p){
@@ -3552,6 +3563,60 @@ function updateAvatars(dt){
   }
 }
 
+
+/* ---------- replay dos ataques reais dos outros + mundo compartilhado ---------- */
+function replayRemote(pl,e){
+  let cc=e.c;
+  if(!cc){ // cliente de versão antiga (sem contexto de câmera): reconstrói a partir da direção do disparo e do último estado conhecido
+    const D=V3(...e.D).normalize();cc={x:pl.tx,y:pl.ty,z:pl.tz,f:pl.tf,yaw:Math.atan2(-D.x,-D.z),pitch:Math.asin(Math.max(-1,Math.min(1,D.y))),cd:6.5};
+  }
+  const c={x:cc.x,y:cc.y,z:cc.z,f:cc.f,yaw:cc.yaw,pitch:cc.pitch,cd:cc.cd,tipObj:pl.av.tipObj};
+  try{
+    withCtx(c,()=>{
+      if(e.cl){const tip=getStaffTip(V3()),aim=getAim(),dir=aim.point.clone().sub(tip);if(dir.length()<1.5)dir.copy(aimDir);dir.normalize();castCircle(e.col,tip,dir);CAST[e.cl](tip,dir,aim);}
+      else{const sk0=SKILLS[SLOTS[e.pw].key][e.i];if(!sk0||!sk0.fn)return;const id=sk0.id+'@'+pl.id,sk=Object.assign({},sk0,{id}),code='PUP'+pl.id+'_'+e.i;
+        keys[code]=true;setTimeout(()=>{keys[code]=false;},((sk0.dur||0)+0.4)*1000);sk.fn(sk,id,code);}
+    });
+    return true;
+  }catch(err){console.error('replay',err);return false;}
+}
+// sincronização dos corpos físicos originais (casas, blocos): o anfitrião manda, os outros aplicam
+const BS={ok:false,cur:0,dT:0,fT:0,seq:0,rx:null};
+function bsInit(){if(BS.ok)return;BS.ok=true;BS.st=new Uint8Array(nInit).fill(1);BS.x=iPX.slice();BS.y=iPY.slice();BS.z=iPZ.slice();BS.qx=new Float32Array(nInit);BS.qy=new Float32Array(nInit);BS.qz=new Float32Array(nInit);BS.qw=new Float32Array(nInit).fill(1);}
+const bst=i=>ST[i]>3?2:ST[i];
+function packBody(i,a){a.push(i,bst(i),+BX[i].toFixed(2),+BY[i].toFixed(2),+BZ[i].toFixed(2),+QX[i].toFixed(3),+QY[i].toFixed(3),+QZ[i].toFixed(3),+QW[i].toFixed(3));}
+function bodyDelta(){
+  bsInit();const a=[];let n=0;
+  for(;n<nInit&&a.length<9*120;n++){
+    const i=(BS.cur+n)%nInit,st=bst(i);
+    if(st!==BS.st[i]||Math.abs(BX[i]-BS.x[i])+Math.abs(BY[i]-BS.y[i])+Math.abs(BZ[i]-BS.z[i])>0.03||(st===2&&Math.abs(QX[i]-BS.qx[i])+Math.abs(QY[i]-BS.qy[i])+Math.abs(QZ[i]-BS.qz[i])+Math.abs(QW[i]-BS.qw[i])>0.01)){
+      packBody(i,a);BS.st[i]=st;BS.x[i]=BX[i];BS.y[i]=BY[i];BS.z[i]=BZ[i];BS.qx[i]=QX[i];BS.qy[i]=QY[i];BS.qz[i]=QZ[i];BS.qw[i]=QW[i];}
+  }
+  BS.cur=(BS.cur+n)%nInit;return a;
+}
+const bodyNonInit=i=>ST[i]!==1||Math.abs(BX[i]-iPX[i])+Math.abs(BY[i]-iPY[i])+Math.abs(BZ[i]-iPZ[i])>0.03||QW[i]<0.9995;
+function sendFull(send){
+  const all=[];for(let i=0;i<nInit;i++)if(bodyNonInit(i))all.push(i);
+  const dead=trees.filter(t=>!t.alive).map(t=>t.id),n=Math.max(1,Math.ceil(all.length/150)),seq=++BS.seq;
+  for(let k=0;k<n;k++){const a=[];for(const i of all.slice(k*150,k*150+150))packBody(i,a);send({t:'bd',full:1,seq,k,n,a,tr:k===n-1?dead:null});}
+}
+function resetBodyInit(i){BX[i]=iPX[i];BY[i]=iPY[i];BZ[i]=iPZ[i];QX[i]=QY[i]=QZ[i]=0;QW[i]=1;ST[i]=1;SC[i]=1;VX[i]=VY[i]=VZ[i]=0;WX[i]=WY[i]=WZ[i]=0;RT[i]=0;writeMatrix(i);}
+function applyBodyMsg(m){
+  const a=m.a;
+  for(let j=0;j<a.length;j+=9){
+    const i=a[j];if(i>=nInit)continue;const st=a[j+1];
+    if(st===0){freeBody(i);continue;}
+    BX[i]=a[j+2];BY[i]=a[j+3];BZ[i]=a[j+4];QX[i]=a[j+5];QY[i]=a[j+6];QZ[i]=a[j+7];QW[i]=a[j+8];if(SC[i]<0.5)SC[i]=1;ST[i]=st;if(st!==2){VX[i]=VY[i]=VZ[i]=0;WX[i]=WY[i]=WZ[i]=0;}RT[i]=0;writeMatrix(i);
+    if(m.full){(BS.rx||(BS.rx=new Set())).add(i);}
+  }
+  boxMesh.instanceMatrix.needsUpdate=true;dirty=true;
+  if(m.full){
+    if(m.k===0)BS.rx=new Set(a.filter((_,j)=>j%9===0));
+    if(m.k===m.n-1){const seen=BS.rx||new Set();for(let i=0;i<nInit;i++)if(!seen.has(i)&&bodyNonInit(i))resetBodyInit(i);boxMesh.instanceMatrix.needsUpdate=true;BS.rx=null;
+      if(m.tr){const dead=new Set(m.tr);for(const t of trees){if(dead.has(t.id)&&t.alive)fellTree(t,0,0,0);else if(!dead.has(t.id)&&!t.alive)restoreTree(t,true);}}}
+  }
+}
+
 /* ---------- rede ---------- */
 const PEEROPT={debug:0,config:{iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:global.stun.twilio.com:3478'},
   {urls:'turn:openrelay.metered.ca:80',username:'openrelayproject',credential:'openrelayproject'},{urls:'turn:openrelay.metered.ca:443?transport=tcp',username:'openrelayproject',credential:'openrelayproject'}]}};
@@ -3581,11 +3646,13 @@ function net(msg){
 function relay(msg,except){for(const [id,c] of MP.conns)if(id!==except)try{c.send(msg);}catch(_){}}
 function onMsg(m){
   switch(m.t){
-    case 'wel':MP.id=m.id;MP.on=true;for(const p of m.list)addPlayer(p);mpUI();mpSetStatus('Conectado! Sala '+MP.code+' — '+(MP.players.size+1)+'/'+MAXP+' jogadores.');break;
+    case 'wel':if((m.v||0)<MP_VER)feed('A sala usa uma versão diferente do jogo: atualize a página (Ctrl+F5) se algo falhar.');MP.id=m.id;MP.on=true;for(const p of m.list)addPlayer(p);mpUI();mpSetStatus('Conectado! Sala '+MP.code+' — '+(MP.players.size+1)+'/'+MAXP+' jogadores.');break;
     case 'join':addPlayer(m.p);break;
     case 'bye':removePlayer(m.id);break;
     case 'st':updateRemote(m);break;
-    case 'cs':{const pl=MP.players.get(m.id);if(pl){pl.av.castA=0.4;const e=m.e;e.o=m.id;volume(e);}break;}
+    case 'cs':{const pl=MP.players.get(m.id);if(pl){pl.av.castA=0.4;const e=m.e;e.o=m.id;const see=MP.host||!MP.hideFx;let ok=false;if(see)ok=replayRemote(pl,e);volume(e,see&&!ok);}break;}
+    case 'bd':applyBodyMsg(m);break;
+    case 'rs':if(MP.host){resetWorldLocal();net({t:'rs'});}else resetWorldLocal();break;
     case 'kill':onKill(m.a,m.v);break;
     case 'full':leaveRoom('Sala cheia (máximo '+MAXP+' jogadores).');break;
   }
@@ -3599,9 +3666,9 @@ function setupHost(peer){
         if(MP.players.size>=MAXP-1){try{conn.send({t:'full'});}catch(_){}setTimeout(()=>conn.close(),300);return;}
         cid=MP.nextId++;MP.conns.set(cid,conn);
         const list=[{id:1,n:MP.name,c:myLook()}];for(const p of MP.players.values())list.push({id:p.id,n:p.n,c:p.c});
-        conn.send({t:'wel',id:cid,list});const info={id:cid,n:String(m.n||'Mago').slice(0,14),c:m.c};addPlayer(info);relay({t:'join',p:info},cid);
+        conn.send({t:'wel',id:cid,list,v:MP_VER});if((m.v||0)<MP_VER)mpSetStatus('Aviso: '+String(m.n||'um jogador')+' está com uma versão antiga do jogo. Peça para atualizar a página (Ctrl+F5).');sendFull(x=>conn.send(x));const info={id:cid,n:String(m.n||'Mago').slice(0,14),c:m.c};addPlayer(info);relay({t:'join',p:info},cid);
         mpSetStatus('Sala '+MP.code+' — '+(MP.players.size+1)+'/'+MAXP+' jogadores.');
-      }else if(cid&&(m.t==='st'||m.t==='cs'||m.t==='kill')){m.id=cid;onMsg(m);relay(m,cid);}
+      }else if(cid&&m.t==='rs'){onMsg(m);}else if(cid&&(m.t==='st'||m.t==='cs'||m.t==='kill')){m.id=cid;onMsg(m);relay(m,cid);}
     });
     conn.on('close',()=>{if(cid){MP.conns.delete(cid);removePlayer(cid);relay({t:'bye',id:cid});mpSetStatus('Sala '+MP.code+' — '+(MP.players.size+1)+'/'+MAXP+' jogadores.');}});
   });
@@ -3609,6 +3676,7 @@ function setupHost(peer){
 function mpErr(e){const t=e&&e.type;if(t==='peer-unavailable')return 'Sala não encontrada. Confira o código.';if(t==='network'||t==='server-error'||t==='socket-error'||t==='socket-closed')return 'Sem conexão com o servidor de salas. Verifique a internet.';return 'Erro de conexão ('+(t||'desconhecido')+').';}
 async function mpCreate(){
   if(MP.on)return;MP.name=($('mpName').value.trim()||'Mago').slice(0,14);mpSetStatus('Conectando…');
+  while(WARM.on)await new Promise(r=>setTimeout(r,200));
   try{await loadPeerLib();}catch(_){mpSetStatus('Não consegui carregar a biblioteca online (sem internet?).');return;}
   const attempt=()=>{const code=genCode(),peer=newPeer(PREFIX+code);let opened=false;
     peer.on('open',()=>{opened=true;MP.peer=peer;MP.on=true;MP.host=true;MP.id=1;MP.nextId=2;MP.code=code;MP.players.clear();setupHost(peer);mpUI();mpSetStatus('Sala '+code+' criada — 1/'+MAXP+'. Envie o código ou o link aos amigos.');});
@@ -3618,11 +3686,12 @@ async function mpCreate(){
 async function mpJoin(){
   if(MP.on)return;const code=$('mpCode').value.trim().toUpperCase();if(code.length<4){mpSetStatus('Digite o código da sala.');return;}
   MP.name=($('mpName').value.trim()||'Mago').slice(0,14);mpSetStatus('Conectando…');
+  while(WARM.on)await new Promise(r=>setTimeout(r,200));
   try{await loadPeerLib();}catch(_){mpSetStatus('Não consegui carregar a biblioteca online (sem internet?).');return;}
   const peer=newPeer();let ok=false;MP.peer=peer;
   const to=setTimeout(()=>{if(!ok){leaveRoom('Não conectou em 15s. Redes de celular/empresa às vezes bloqueiam; tente outra rede.');}},15000);
   peer.on('open',()=>{const conn=peer.connect(PREFIX+code,{reliable:true});MP.hostConn=conn;MP.code=code;
-    conn.on('open',()=>{conn.send({t:'hi',n:MP.name,c:myLook()});});
+    conn.on('open',()=>{conn.send({t:'hi',n:MP.name,c:myLook(),v:MP_VER});});
     conn.on('data',m=>{if(m.t==='wel'){ok=true;clearTimeout(to);}onMsg(m);});
     conn.on('close',()=>{clearTimeout(to);if(MP.on||MP.peer)leaveRoom('A sala foi encerrada.');});});
   peer.on('error',e=>{clearTimeout(to);if(!ok)leaveRoom(mpErr(e));});
@@ -3663,6 +3732,7 @@ MP.update=function(dt){
     d.wob=Math.max(0,d.wob-dt);d.g.rotation.z=Math.sin(performance.now()*0.03)*d.wob*0.3;
   }
   updateAvatars(dt);
+  if(MP.on&&MP.host&&MP.conns.size){BS.dT+=dt;BS.fT+=dt;if(BS.dT>=0.1){BS.dT=0;const a=bodyDelta();if(a.length)net({t:'bd',a});}if(BS.fT>=3){BS.fT=0;sendFull(net);}}
   MP.hurtA*=Math.exp(-3*dt);hurtEl.style.opacity=MP.hurtA.toFixed(2);
   MP.uiT-=dt;if(MP.uiT<=0){MP.uiT=0.2;
     const h=Math.ceil(MP.hp),hk=h+'|'+MP.dead;if(hk!==hpLast){hpLast=hk;const f=MP.hp/MAXHP;hpb.style.width=(f*100)+'%';hpb.style.background=f>0.5?'#4cc65a':f>0.25?'#e0b13a':'#d9483e';hpt.textContent='❤ '+h+' / '+MAXHP;}
@@ -3677,6 +3747,54 @@ setInterval(()=>{
   net({t:'st',id:MP.id,x:+P.x.toFixed(2),y:+P.y.toFixed(2),z:+P.z.toFixed(2),f:+P.face.toFixed(2),p:+pitch.toFixed(2),h:Math.ceil(MP.hp),pw:powerIdx,d:MP.dead?1:0,g:P.onGround?1:0});
 },90);
 
+
+
+/* ---------- pré-aquecimento: usa cada habilidade uma vez, escondido, para compilar shaders e subir geometrias
+   antes do jogo (evita engasgo na primeira vez que cada ataque é lançado) ---------- */
+// O three.js destrói um programa de shader quando o último material que o usa muda ou é descartado (ex.: ao ligar/desligar as
+// luzes de efeito, ou ao soltar um efeito). Na vez seguinte ele é recompilado = engasgo. "Fixamos" cada programa (+1 uso) para ficar em cache.
+let tinyRT=null;
+// compila e fixa as variantes: (luzes de efeito ligadas/desligadas) × (tela direta / alvo de renderização do upscale-bloom-AA).
+// Sem isso, ligar uma luz de efeito ou a resolução dinâmica trocar o pipeline recompilava dezenas de shaders no meio do jogo.
+function compileVariants(){
+  try{
+    if(!tinyRT)tinyRT=new THREE.WebGLRenderTarget(16,16);
+    const keep=fxLightsOn,prev=renderer.getRenderTarget();
+    for(const on of [true,false]){
+      setFxLights(on);
+      renderer.setRenderTarget(null);renderer.compile(scene,camera);pinPrograms();
+      renderer.setRenderTarget(tinyRT);renderer.compile(scene,camera);pinPrograms();
+    }
+    renderer.setRenderTarget(prev);setFxLights(keep);
+  }catch(e){console.warn('compileVariants',e);}
+}
+function pinPrograms(){try{for(const p of renderer.info.programs){if(!p.__pin){p.__pin=1;p.usedTimes++;}}}catch(e){}}
+const WARM={on:false,f:0,b:0,batches:[],codes:[],sv:null,sound:true,label:''};
+function warmBatches(){
+  const b=[];
+  SLOTS.forEach((sl,pi)=>b.push(()=>{for(let i=0;i<5;i++){const sk0=SKILLS[sl.key][i];if(!sk0||!sk0.fn)continue;const id=sk0.id+'@warm',sk=Object.assign({},sk0,{id}),code='WARM'+pi+i;keys[code]=true;WARM.codes.push(code);try{sk.fn(sk,id,code);}catch(e){console.warn('warm',e);}}}));
+  const ks=Object.keys(CAST);
+  for(let i=0;i<ks.length;i+=6)b.push(()=>{for(const k of ks.slice(i,i+6)){try{const tip=getStaffTip(V3()),aim=getAim(),dir=aim.point.clone().sub(tip);if(dir.length()<1.5)dir.copy(aimDir);dir.normalize();CAST[k](tip,dir,aim);}catch(e){console.warn('warm',e);}}});
+  return b;
+}
+function warmClean(){
+  resetWorldLocal();for(const c of WARM.codes)keys[c]=false;WARM.codes.length=0;
+  if(WARM.sv){Object.assign(P,WARM.sv);}castAnim=0;faceTimer=0;flashAmt=0;shake=0;
+}
+function warmEnd(){
+  if(!WARM.on)return;WARM.on=false;warmClean();compileVariants();S.sound=WARM.sound;document.body.classList.remove('warming');$('play').textContent='▶ JOGAR';
+}
+function warmStart(){
+  if(WARM.on||playing||/[?&]nowarm=1/.test(location.search))return;
+  WARM.on=true;WARM.f=0;WARM.b=0;WARM.batches=warmBatches();WARM.sound=S.sound;WARM.sv={x:P.x,y:P.y,z:P.z,vx:P.vx,vy:P.vy,vz:P.vz,face:P.face};S.sound=false;
+  document.body.classList.add('warming');$('play').textContent='Preparando efeitos… 0%';
+}
+WARM.tick=function(){
+  if(WARM.f===0)WARM.batches[WARM.b]();
+  stepAnims(0.5);updateBodies(0.05);WARM.f++;
+  if(WARM.f>=10){compileVariants();warmClean();WARM.f=0;WARM.b++;if(WARM.b>=WARM.batches.length){warmEnd();return;}$('play').textContent='Preparando efeitos… '+Math.round(WARM.b/WARM.batches.length*100)+'%';}
+};
+setTimeout(warmStart,500);
 
 /* ---------------- diagnóstico + loop principal ---------------- */
 let flashAmt=0,last=performance.now(),fpsT=0,fpsN=0,lodTick=0,cdPctLast=-1,flashLast='';
@@ -3782,6 +3900,7 @@ function frame(now){
   windBlades.rotation.z+=dt*0.7;
   water.position.y=WATER_Y+Math.sin(now*0.0015)*0.03;
   for(const c of clouds){c.position.x+=dt*1.2;if(c.position.x>230)c.position.x=-230;}
+  if(WARM.on&&!playing)WARM.tick();
   if(playing){
     if(mouseHeld) cast();
     updatePlayer(dt); updateBodies(dt); stepAnims(dt); snapTick(dt);
@@ -3833,7 +3952,7 @@ function frame(now){
 /* ---------------- início ---------------- */
 applyTime(); applyGraphics(); syncUI(); applyChar(); rebuildVegetation(); refreshHud(); updateWorldLod(true);
 // pré-compila as duas variantes de shader (luzes de efeito ligadas/desligadas) antes do primeiro quadro
-try{setFxLights(true);renderer.compile(scene,camera);setFxLights(false);renderer.compile(scene,camera);}catch(e){}
+compileVariants();
 requestAnimationFrame(t=>{last=t;frame(t);});
 </script>
 </body>
